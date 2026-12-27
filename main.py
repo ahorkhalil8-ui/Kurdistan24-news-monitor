@@ -2,6 +2,8 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlencode
 import xml.etree.ElementTree as ET
@@ -13,6 +15,10 @@ CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 SEEN_FILE = Path("seen.json")
 MAX_PER_RUN = int(os.getenv("MAX_PER_RUN", "15"))
 BOOTSTRAP = os.getenv("BOOTSTRAP_MODE", "true").lower() == "true"
+
+# Local timezone for Erbil / Baghdad (UTC+3)
+LOCAL_TZ = timezone(timedelta(hours=3))
+ONLY_TODAY = os.getenv("ONLY_TODAY", "true").lower() == "true"
 
 QUERIES = [
     # English: Kurdish regions, neighboring states, and international affairs.
@@ -66,6 +72,18 @@ def save_seen(seen):
     )
 
 
+def parse_pub_date_local(pub_date_str):
+    if not pub_date_str:
+        return None
+    try:
+        dt = parsedate_to_datetime(pub_date_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(LOCAL_TZ)
+    except (TypeError, ValueError):
+        return None
+
+
 def feed_url(query, language):
     if language == "Arabic":
         params = {"q": query, "hl": "ar", "gl": "IQ", "ceid": "IQ:ar"}
@@ -84,6 +102,9 @@ def fetch_feed(query, language):
         title = (item.findtext("title") or "").strip()
         link = (item.findtext("link") or "").strip()
         guid = (item.findtext("guid") or link or title).strip()
+        pub_date_raw = (item.findtext("pubDate") or "").strip()
+        pub_dt_local = parse_pub_date_local(pub_date_raw)
+
         source_node = item.find("source")
         source = (source_node.text or "").strip() if source_node is not None else "Google News"
         if title and link and guid:
@@ -93,6 +114,7 @@ def fetch_feed(query, language):
                 "link": link,
                 "source": source or "Google News",
                 "language": language,
+                "pub_dt_local": pub_dt_local,
             })
     return items
 
@@ -114,6 +136,8 @@ def telegram_send(text):
 def main():
     seen = load_seen()
     first_run = not seen
+    today_local = datetime.now(LOCAL_TZ).date()
+
     discovered = []
     errors = []
 
@@ -129,25 +153,39 @@ def main():
     for item in discovered:
         unique.setdefault(item["id"], item)
 
-    new_items = [item for key, item in unique.items() if key not in seen]
+    # Filter to today's stories in Erbil/Baghdad local time (UTC+3).
+    if ONLY_TODAY:
+        filtered = {
+            key: item
+            for key, item in unique.items()
+            if item["pub_dt_local"] is not None and item["pub_dt_local"].date() == today_local
+        }
+    else:
+        filtered = unique
+
+    new_items = [item for key, item in filtered.items() if key not in seen]
 
     if first_run and BOOTSTRAP:
-        # On first run, establish a baseline without flooding the chat with old stories.
-        seen.update(unique.keys())
+        seen.update(filtered.keys())
         telegram_send(
             "✅ World News Monitor is connected.\n"
-            "English and Arabic political/security monitoring is active.\n"
+            f"Monitoring today's ({today_local.isoformat()}) English & Arabic news.\n"
             "I will send newly discovered headlines from the next check."
         )
-        print(f"First run: marked {len(unique)} current stories as seen.")
+        print(f"First run: marked {len(filtered)} of today's stories as seen.")
     else:
-        # RSS feeds usually list newest first; send a manageable batch.
         new_items = new_items[:MAX_PER_RUN]
         for item in new_items:
+            pub_label = (
+                item["pub_dt_local"].strftime("%Y-%m-%d %H:%M")
+                if item["pub_dt_local"]
+                else "Unknown"
+            )
             message = (
                 f"📰 {item['title']}\n\n"
                 f"Source: {item['source']}\n"
                 f"Language: {item['language']}\n"
+                f"🕒 {pub_label} (UTC+3)\n"
                 f"🔗 {item['link']}"
             )
             telegram_send(message)
@@ -162,7 +200,10 @@ def main():
         for error in errors:
             print(error)
 
-    print(f"Checked {len(QUERIES)} searches; found {len(unique)} unique feed items.")
+    print(
+        f"Checked {len(QUERIES)} searches; found {len(unique)} unique items, "
+        f"{len(filtered)} from today ({today_local.isoformat()})."
+    )
 
 
 if __name__ == "__main__":
