@@ -1,0 +1,173 @@
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+import xml.etree.ElementTree as ET
+
+import requests
+
+BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
+SEEN_FILE = Path("seen.json")
+MAX_PER_RUN = int(os.getenv("MAX_PER_RUN", "15"))
+BOOTSTRAP = os.getenv("BOOTSTRAP_MODE", "true").lower() == "true"
+
+QUERIES = [
+    # English: Kurdish regions, neighboring states, and international affairs.
+    ("English", '"Kurdistan Region" OR Kurdistan OR Erbil'),
+    ("English", 'Iraq OR Baghdad'),
+    ("English", 'Rojava OR "Western Kurdistan" OR Syria OR Syrian Kurds'),
+    ("English", 'Turkey OR Türkiye OR "Northern Kurdistan" OR Bakur'),
+    ("English", 'Iran OR "Eastern Kurdistan" OR Rojhelat'),
+    ("English", '"United States" OR America OR US foreign policy'),
+    ("English", '"United Nations" OR UN OR "European Union" OR EU'),
+    ("English", 'Britain OR UK OR United Kingdom'),
+    ("English", 'Lebanon OR Saudi Arabia OR UAE OR "United Arab Emirates" OR Gulf'),
+    ("English", 'politics OR diplomacy OR "Middle East"'),
+    ("English", '"Russia Ukraine war" OR Ukraine OR Russia conflict'),
+    # High-impact world events: major attacks, disasters, crises, and unusual events.
+    ("English", 'breaking world news major incident massacre attack explosion disaster'),
+    ("English", '重大 OR unusual OR shocking world event major crisis global emergency'),
+    ("Arabic", 'إقليم كوردستان OR كردستان العراق OR أربيل'),
+    ("Arabic", 'العراق OR بغداد'),
+    ("Arabic", 'غرب كوردستان OR روجآفا OR سوريا OR الكرد السوريون'),
+    ("Arabic", 'تركيا OR كوردستان الشمالية OR باكور'),
+    ("Arabic", 'إيران OR كوردستان الشرقية OR روجهلات'),
+    ("Arabic", 'الولايات المتحدة OR أمريكا OR اميركا'),
+    ("Arabic", 'الأمم المتحدة OR الاتحاد الأوروبي OR بريطانيا'),
+    ("Arabic", 'لبنان OR السعودية OR الإمارات OR دول الخليج'),
+    ("Arabic", 'سياسة OR الشرق الأوسط OR الدبلوماسية'),
+    ("Arabic", 'حرب روسيا وأوكرانيا OR روسيا OR أوكرانيا'),
+    ("Arabic", 'أخبار عاجلة OR حدث غريب OR حادث كبير OR هجوم OR مجزرة OR انفجار OR كارثة OR أزمة عالمية'),
+]
+
+SESSION = requests.Session()
+SESSION.headers.update({"User-Agent": "WorldNewsMonitor/1.0 (personal RSS reader)"})
+
+
+def load_seen():
+    if not SEEN_FILE.exists():
+        return set()
+    try:
+        data = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
+        return set(data if isinstance(data, list) else [])
+    except (json.JSONDecodeError, OSError):
+        return set()
+
+
+def save_seen(seen):
+    # Keep the newest 5,000 IDs to prevent the state file growing indefinitely.
+    data = sorted(seen)[-5000:]
+    SEEN_FILE.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def feed_url(query, language):
+    if language == "Arabic":
+        params = {"q": query, "hl": "ar", "gl": "IQ", "ceid": "IQ:ar"}
+    else:
+        params = {"q": query, "hl": "en-US", "gl": "US", "ceid": "US:en"}
+    return "https://news.google.com/rss/search?" + urlencode(params)
+
+
+def fetch_feed(query, language):
+    url = feed_url(query, language)
+    response = SESSION.get(url, timeout=25)
+    response.raise_for_status()
+    root = ET.fromstring(response.content)
+    items = []
+    for item in root.findall(".//item"):
+        title = (item.findtext("title") or "").strip()
+        link = (item.findtext("link") or "").strip()
+        guid = (item.findtext("guid") or link or title).strip()
+        source_node = item.find("source")
+        source = (source_node.text or "").strip() if source_node is not None else "Google News"
+        if title and link and guid:
+            items.append({
+                "id": guid,
+                "title": title,
+                "link": link,
+                "source": source or "Google News",
+                "language": language,
+            })
+    return items
+
+
+def telegram_send(text):
+    url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
+    response = SESSION.post(
+        url,
+        json={"chat_id": CHAT_ID, "text": text, "disable_web_page_preview": True},
+        timeout=25,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if not payload.get("ok"):
+        raise RuntimeError(f"Telegram API error: {payload}")
+    return payload
+
+
+def main():
+    seen = load_seen()
+    first_run = not seen
+    discovered = []
+    errors = []
+
+    for language, query in QUERIES:
+        try:
+            discovered.extend(fetch_feed(query, language))
+        except Exception as exc:
+            errors.append(f"{language} / {query}: {exc}")
+        time.sleep(0.3)
+
+    # De-duplicate items that appear in more than one search query.
+    unique = {}
+    for item in discovered:
+        unique.setdefault(item["id"], item)
+
+    new_items = [item for key, item in unique.items() if key not in seen]
+
+    if first_run and BOOTSTRAP:
+        # On first run, establish a baseline without flooding the chat with old stories.
+        seen.update(unique.keys())
+        telegram_send(
+            "✅ World News Monitor is connected.\n"
+            "English and Arabic political/security monitoring is active.\n"
+            "I will send newly discovered headlines from the next check."
+        )
+        print(f"First run: marked {len(unique)} current stories as seen.")
+    else:
+        # RSS feeds usually list newest first; send a manageable batch.
+        new_items = new_items[:MAX_PER_RUN]
+        for item in new_items:
+            message = (
+                f"📰 {item['title']}\n\n"
+                f"Source: {item['source']}\n"
+                f"Language: {item['language']}\n"
+                f"🔗 {item['link']}"
+            )
+            telegram_send(message)
+            seen.add(item["id"])
+            print(f"Sent: {item['title']}")
+            time.sleep(1)
+
+    save_seen(seen)
+
+    if errors:
+        print("Some feeds failed:")
+        for error in errors:
+            print(error)
+
+    print(f"Checked {len(QUERIES)} searches; found {len(unique)} unique feed items.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"Fatal error: {exc}", file=sys.stderr)
+        raise
