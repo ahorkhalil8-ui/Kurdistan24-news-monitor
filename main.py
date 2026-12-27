@@ -1,8 +1,10 @@
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timedelta, timezone
+from difflib import SequenceMatcher
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import urlencode
@@ -19,6 +21,7 @@ BOOTSTRAP = os.getenv("BOOTSTRAP_MODE", "true").lower() == "true"
 # Local timezone for Erbil / Baghdad (UTC+3)
 LOCAL_TZ = timezone(timedelta(hours=3))
 ONLY_TODAY = os.getenv("ONLY_TODAY", "true").lower() == "true"
+SIMILARITY_THRESHOLD = float(os.getenv("SIMILARITY_THRESHOLD", "0.80"))
 
 QUERIES = [
     # English: Kurdish regions, neighboring states, and international affairs.
@@ -53,21 +56,54 @@ SESSION = requests.Session()
 SESSION.headers.update({"User-Agent": "WorldNewsMonitor/1.0 (personal RSS reader)"})
 
 
+def normalize_title(title, source=""):
+    text = title.strip()
+    if source and text.endswith(f" - {source}"):
+        text = text[: -(len(source) + 3)]
+    elif " - " in text:
+        # Google News usually appends " - Source Name" at the end.
+        text = text.rsplit(" - ", 1)[0]
+    text = text.lower()
+    text = re.sub(r"[^\w\s\u0600-\u06FF]", " ", text)
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def is_similar_to_any(norm_title, seen_titles, threshold=SIMILARITY_THRESHOLD):
+    if not norm_title:
+        return False
+    for existing in seen_titles:
+        if norm_title == existing:
+            return True
+        if SequenceMatcher(None, norm_title, existing).ratio() >= threshold:
+            return True
+    return False
+
+
 def load_seen():
     if not SEEN_FILE.exists():
-        return set()
+        return set(), []
     try:
         data = json.loads(SEEN_FILE.read_text(encoding="utf-8"))
-        return set(data if isinstance(data, list) else [])
+        if isinstance(data, dict):
+            ids = set(data.get("ids", []))
+            titles = list(data.get("titles", []))
+            return ids, titles
+        if isinstance(data, list):
+            # Backward compatibility with older seen.json format
+            return set(data), []
     except (json.JSONDecodeError, OSError):
-        return set()
+        pass
+    return set(), []
 
 
-def save_seen(seen):
-    # Keep the newest 5,000 IDs to prevent the state file growing indefinitely.
-    data = sorted(seen)[-5000:]
+def save_seen(seen_ids, seen_titles):
+    payload = {
+        "ids": sorted(seen_ids)[-5000:],
+        "titles": seen_titles[-1500:],
+    }
     SEEN_FILE.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )
 
@@ -108,9 +144,11 @@ def fetch_feed(query, language):
         source_node = item.find("source")
         source = (source_node.text or "").strip() if source_node is not None else "Google News"
         if title and link and guid:
+            norm_title = normalize_title(title, source)
             items.append({
                 "id": guid,
                 "title": title,
+                "norm_title": norm_title,
                 "link": link,
                 "source": source or "Google News",
                 "language": language,
@@ -134,8 +172,8 @@ def telegram_send(text):
 
 
 def main():
-    seen = load_seen()
-    first_run = not seen
+    seen_ids, seen_titles = load_seen()
+    first_run = not seen_ids and not seen_titles
     today_local = datetime.now(LOCAL_TZ).date()
 
     discovered = []
@@ -148,31 +186,49 @@ def main():
             errors.append(f"{language} / {query}: {exc}")
         time.sleep(0.3)
 
-    # De-duplicate items that appear in more than one search query.
-    unique = {}
-    for item in discovered:
-        unique.setdefault(item["id"], item)
-
     # Filter to today's stories in Erbil/Baghdad local time (UTC+3).
     if ONLY_TODAY:
-        filtered = {
-            key: item
-            for key, item in unique.items()
+        candidates = [
+            item
+            for item in discovered
             if item["pub_dt_local"] is not None and item["pub_dt_local"].date() == today_local
-        }
+        ]
     else:
-        filtered = unique
+        candidates = discovered
 
-    new_items = [item for key, item in filtered.items() if key not in seen]
+    # De-duplicate within the current run by ID and similar normalized title.
+    unique_items = []
+    batch_ids = set()
+    batch_titles = []
+    for item in candidates:
+        if item["id"] in batch_ids:
+            continue
+        if is_similar_to_any(item["norm_title"], batch_titles):
+            continue
+        batch_ids.add(item["id"])
+        batch_titles.append(item["norm_title"])
+        unique_items.append(item)
+
+    # Filter out items already seen in previous runs (by ID or title similarity).
+    new_items = []
+    for item in unique_items:
+        if item["id"] in seen_ids:
+            continue
+        if is_similar_to_any(item["norm_title"], seen_titles):
+            continue
+        new_items.append(item)
 
     if first_run and BOOTSTRAP:
-        seen.update(filtered.keys())
+        for item in unique_items:
+            seen_ids.add(item["id"])
+            if item["norm_title"]:
+                seen_titles.append(item["norm_title"])
         telegram_send(
             "✅ World News Monitor is connected.\n"
             f"Monitoring today's ({today_local.isoformat()}) English & Arabic news.\n"
             "I will send newly discovered headlines from the next check."
         )
-        print(f"First run: marked {len(filtered)} of today's stories as seen.")
+        print(f"First run: marked {len(unique_items)} of today's stories as seen.")
     else:
         new_items = new_items[:MAX_PER_RUN]
         for item in new_items:
@@ -189,11 +245,13 @@ def main():
                 f"🔗 {item['link']}"
             )
             telegram_send(message)
-            seen.add(item["id"])
+            seen_ids.add(item["id"])
+            if item["norm_title"]:
+                seen_titles.append(item["norm_title"])
             print(f"Sent: {item['title']}")
             time.sleep(1)
 
-    save_seen(seen)
+    save_seen(seen_ids, seen_titles)
 
     if errors:
         print("Some feeds failed:")
@@ -201,8 +259,9 @@ def main():
             print(error)
 
     print(
-        f"Checked {len(QUERIES)} searches; found {len(unique)} unique items, "
-        f"{len(filtered)} from today ({today_local.isoformat()})."
+        f"Checked {len(QUERIES)} searches; found {len(discovered)} raw items, "
+        f"{len(unique_items)} unique from today ({today_local.isoformat()}), "
+        f"sent {0 if (first_run and BOOTSTRAP) else len(new_items)} new."
     )
 
 
