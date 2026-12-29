@@ -1,37 +1,75 @@
-[
-  {
-    "name": "United Nations News",
-    "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
-    "type": "official",
-    "language": "English",
-    "enabled": true
+{
+  "version": 2,
+  "timezone": "Asia/Baghdad",
+  "defaults": {
+    "enabled": true,
+    "category": "breaking",
+    "max_items": 30
   },
-  {
-    "name": "European Commission Press Corner",
-    "url": "https://ec.europa.eu/commission/presscorner/api/rss",
-    "type": "official",
-    "language": "English",
-    "enabled": true
-  },
-  {
-    "name": "UK Government Announcements",
-    "url": "https://www.gov.uk/government/announcements.atom",
-    "type": "official",
-    "language": "English",
-    "enabled": true
-  },
-  {
-    "name": "US Department of Defense News",
-    "url": "https://www.defense.gov/News/RSS/",
-    "type": "official",
-    "language": "English",
-    "enabled": true
-  },
-  {
-    "name": "Council of the European Union Press Releases",
-    "url": "https://www.consilium.europa.eu/en/rss/pressreleases.ashx",
-    "type": "official",
-    "language": "English",
-    "enabled": true
-  }
-]
+  "feeds": [
+    {
+      "id": "gnews-breaking-en",
+      "name": "Google News Breaking (EN)",
+      "url": "https://news.google.com/rss/search?q=breaking+OR+urgent+OR+alert+when:1d&hl=en-US&gl=US&ceid=US:en",
+      "language": "en",
+      "region": "global",
+      "enabled": true
+    },
+    {
+      "id": "gnews-breaking-ar",
+      "name": "Google News Breaking (AR)",
+      "url": "https://news.google.com/rss/search?q=%D8%B9%D8%A7%D8%AC%D9%84+OR+%D8%A3%D9%86%D8%A8%D8%A7%D8%A1+%D8%B9%D8%A7%D8%AC%D9%84%D8%A9+when:1d&hl=ar&gl=EG&ceid=EG:ar",
+      "language": "ar",
+      "region": "mena",
+      "enabled": true
+    },
+    {
+      "id": "gnews-regional-en",
+      "name": "Google News Kurdistan & Middle East (EN)",
+      "url": "https://news.google.com/rss/search?q=(Kurdistan+OR+Erbil+OR+Iraq+OR+Syria+OR+Iran+OR+Turkey)+AND+(breaking+OR+urgent+OR+attack+OR+strike)+when:1d&hl=en-US&gl=US&ceid=US:en",
+      "language": "en",
+      "region": "kurdistan-mena",
+      "enabled": true
+    },
+    {
+      "id": "gnews-regional-ar",
+      "name": "Google News Kurdistan & Middle East (AR)",
+      "url": "https://news.google.com/rss/search?q=(%D9%83%D8%B1%D8%AF%D8%B3%D8%AA%D8%A7%D9%86+OR+%D8%A3%D8%B1%D8%A8%D9%8A%D9%84+OR+%D8%A7%D9%84%D8%B9%D8%B1%D8%A7%D9%82+OR+%D8%B3%D9%88%D8%B1%D9%8A%D8%A7+OR+%D8%A5%D9%8A%D8%B1%D8%A7%D9%86+OR+%D8%AA%D8%B1%D9%83%D9%8A%D8%A7)+AND+(%D8%B9%D8%A7%D8%AC%D9%84+OR+%D8%AA%D8%B7%D9%88%D8%B1%D8%A7%D8%AA)+when:1d&hl=ar&gl=EG&ceid=EG:ar",
+      "language": "ar",
+      "region": "kurdistan-mena",
+      "enabled": true
+    },
+    {
+      "id": "gnews-world-en",
+      "name": "Google News World Top (EN)",
+      "url": "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en",
+      "language": "en",
+      "region": "global",
+      "enabled": true
+    },
+    {
+      "id": "gnews-world-ar",
+      "name": "Google News World Top (AR)",
+      "url": "https://news.google.com/rss?hl=ar&gl=EG&ceid=EG:ar",
+      "language": "ar",
+      "region": "mena",
+      "enabled": true
+    },
+    {
+      "id": "gnews-politics-security-en",
+      "name": "Google News Geopolitics & Security (EN)",
+      "url": "https://news.google.com/rss/search?q=(ceasefire+OR+sanctions+OR+summit+OR+evacuation+OR+earthquake)+when:1d&hl=en-US&gl=US&ceid=US:en",
+      "language": "en",
+      "region": "global",
+      "enabled": true
+    },
+    {
+      "id": "gnews-politics-security-ar",
+      "name": "Google News Geopolitics & Security (AR)",
+      "url": "https://news.google.com/rss/search?q=(%D9%82%D8%B5%D9%81+OR+%D9%87%D8%AF%D9%86%D8%A9+OR+%D8%B9%D9%82%D9%88%D8%A8%D8%A7%D8%AA+OR+%D8%B2%D9%84%D8%B2%D8%A7%D9%84+OR+%D8%A7%D8%B3%D8%AA%D9%86%D9%81%D8%A7%D8%B1)+when:1d&hl=ar&gl=EG&ceid=EG:ar",
+      "language": "ar",
+      "region": "mena",
+      "enabled": true
+    }
+  ]
+}
