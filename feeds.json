@@ -1,0 +1,37 @@
+[
+  {
+    "name": "United Nations News",
+    "url": "https://news.un.org/feed/subscribe/en/news/all/rss.xml",
+    "type": "official",
+    "language": "English",
+    "enabled": true
+  },
+  {
+    "name": "European Commission Press Corner",
+    "url": "https://ec.europa.eu/commission/presscorner/api/rss",
+    "type": "official",
+    "language": "English",
+    "enabled": true
+  },
+  {
+    "name": "UK Government Announcements",
+    "url": "https://www.gov.uk/government/announcements.atom",
+    "type": "official",
+    "language": "English",
+    "enabled": true
+  },
+  {
+    "name": "US Department of Defense News",
+    "url": "https://www.defense.gov/News/RSS/",
+    "type": "official",
+    "language": "English",
+    "enabled": true
+  },
+  {
+    "name": "Council of the European Union Press Releases",
+    "url": "https://www.consilium.europa.eu/en/rss/pressreleases.ashx",
+    "type": "official",
+    "language": "English",
+    "enabled": true
+  }
+]
